@@ -24,6 +24,26 @@ The format is loosely based on [Keep a Changelog](https://keepachangelog.com/en/
 
 ### Fixed
 
+- `run_test_circuit` fails cleanly on a project without a test bench:
+  `--test-circuit` needs the `logisim_test_verif` circuit Logisim saves
+  from its test-bench flow; on other files Logisim 5.0.0 NPEs
+  (`TestBench.startTestBench`, exit 100) with no clue in the output.
+  The tool now refuses up front, states the requirement, and points at
+  the alternatives. Results carry a `reason`, `testbenches`, and `stderr`.
+- Every Java launch adds `-Djava.awt.headless=true`
+  (`LOGISIM_HEADLESS=0` opts out), so Logisim's startup errors no
+  longer open modal dialogs that can block a session; the process
+  fails on a nonzero exit instead.
+- `check_circuit_drc` no longer reports unconnected async preset/clear
+  pins (`S`/`R`/`PRE`/`CLR` of flip-flops) as `floating_inputs`; they
+  appear in `unconnected_optional_inputs`, matching how Logisim treats
+  them (inactive when unconnected).
+- Crossing wires no longer merge into one net in `describe_circuit` and
+  `check_circuit_drc`; only wire endpoints and component ports connect
+  at T-junctions.
+- `logisim-mcp --help` prints CLI usage instead of starting the stdio
+  server, and `logisim-mcp setup` discovers `logisim-evolution-5*.jar`
+  in the current directory.
 - `verify_truth_table` and `run_test_vector` fail when Logisim exits 0
   without running any rows, including a missing circuit or a vector that
   does not load.

@@ -16,7 +16,12 @@ from pathlib import Path
 from typing import Any
 
 from ..circ.coords import on_segment
-from ..circ.library import ComponentSpec, is_output_pin, spec_for_component
+from ..circ.library import (
+    ComponentSpec,
+    is_async_optional,
+    is_output_pin,
+    spec_for_component,
+)
 from ..circ.model import Circuit, Component, Point, Project, fmt_loc
 from ..circ.parser import is_diagonal, parse
 from ..server import mcp
@@ -51,46 +56,29 @@ class _UF:
             self.parent[rb] = ra
 
 
-def _wire_segments_along(start: Point, end: Point) -> list[Point]:
-    """Return every grid-aligned point on a horizontal or vertical wire."""
-    if start[0] == end[0]:
-        a, b = sorted((start[1], end[1]))
-        return [(start[0], y) for y in range(a, b + 1, 10)]
-    if start[1] == end[1]:
-        a, b = sorted((start[0], end[0]))
-        return [(x, start[1]) for x in range(a, b + 1, 10)]
-    return []  # diagonal — not a conducting segment; Logisim refuses these
-
-
 def _build_nets(project: Project, circuit: Circuit) -> tuple[dict[Point, int], dict[str, int]]:
     uf = _UF()
-    for wire in circuit.wires:
-        if is_diagonal(wire):
-            continue
-        pts = _wire_segments_along(wire.start, wire.end)
-        for endpoint in (wire.start, wire.end):
-            if endpoint not in pts:
-                pts.append(endpoint)
-        anchor = pts[0]
-        for q in pts[1:]:
-            uf.union(anchor, q)
+    wires = [wire for wire in circuit.wires if not is_diagonal(wire)]
 
-    # A port or wire end sitting on a segment interior is connected, even
-    # when the wire was not split at that grid point (Logisim T-junctions).
-    extras: list[Point] = []
+    # A wire is one net from end to end. Intermediate grid points are not
+    # terminals: two wires crossing at interior points do not connect in
+    # Logisim unless a wire end or component port lands on the crossing.
+    terminals: set[Point] = set()
+    for wire in wires:
+        uf.union(wire.start, wire.end)
+        terminals.add(wire.start)
+        terminals.add(wire.end)
+
     for comp in circuit.components:
         spec = _spec_for(project, comp)
         if spec is None:
             continue
         for port in spec.ports:
-            extras.append((comp.loc[0] + port.dx, comp.loc[1] + port.dy))
-    for wire in circuit.wires:
-        extras.append(wire.start)
-        extras.append(wire.end)
-    for wire in circuit.wires:
-        if is_diagonal(wire):
-            continue
-        for point in extras:
+            terminals.add((comp.loc[0] + port.dx, comp.loc[1] + port.dy))
+
+    # T-junctions: a wire end or port on a segment connects to that wire.
+    for wire in wires:
+        for point in terminals:
             if on_segment(point, wire.start, wire.end):
                 uf.union(wire.start, point)
 
@@ -315,6 +303,7 @@ def static_drc(project: Project, circuit: Circuit) -> dict[str, Any]:
                     "direction": port.direction,
                     "at": at,
                     "net": point_to_net.get(at),
+                    "async_optional": port.direction == "in" and is_async_optional(spec, port),
                 }
             )
 
@@ -324,6 +313,7 @@ def static_drc(project: Project, circuit: Circuit) -> dict[str, Any]:
 
     shorted_nets: list[dict[str, Any]] = []
     floating_inputs: list[dict[str, Any]] = []
+    unconnected_optional: list[dict[str, Any]] = []
     for net_id, members in grouped.items():
         drivers = [item for item in members if item["direction"] == "out"]
         if len(drivers) > 1:
@@ -331,9 +321,13 @@ def static_drc(project: Project, circuit: Circuit) -> dict[str, Any]:
                 {"net": net_id, "outputs": [_public_port(item) for item in drivers]}
             )
         if not drivers:
-            floating_inputs.extend(
-                _public_port(item) for item in members if item["direction"] == "in"
-            )
+            for item in members:
+                if item["direction"] != "in":
+                    continue
+                if item["async_optional"]:
+                    unconnected_optional.append(_public_port(item))
+                else:
+                    floating_inputs.append(_public_port(item))
 
     crossings: list[dict[str, Any]] = []
     diagonals: list[dict[str, Any]] = []
@@ -353,6 +347,7 @@ def static_drc(project: Project, circuit: Circuit) -> dict[str, Any]:
     return {
         "shorted_nets": shorted_nets,
         "floating_inputs": floating_inputs,
+        "unconnected_optional_inputs": unconnected_optional,
         "unintended_pin_crossings": crossings,
         "diagonal_wires": diagonals,
     }
@@ -365,11 +360,14 @@ def check_circuit_drc(
     """Static design-rule check, plus a headless count of error-valued wires.
 
     ``shorted_nets`` have more than one driving port. ``floating_inputs``
-    are inputs whose net has no driver. ``unintended_pin_crossings`` are
-    wires that pass across a component port without ending on it.
-    ``diagonal_wires`` are segments Logisim will reject. ``error_wires``
-    is how many wires carry ``Value.ERROR`` after a synchronous propagate;
-    it is ``None`` when the Logisim JAR or a JDK is not available.
+    are inputs whose net has no driver. ``unconnected_optional_inputs``
+    are undriven *optional* pins (the async ``S``/``R``/``PRE``/``CLR``
+    of flip-flops are safe unconnected — Logisim treats them as inactive)
+    and are not errors. ``unintended_pin_crossings`` are wires that pass
+    across a component port without ending on it. ``diagonal_wires`` are
+    segments Logisim will reject. ``error_wires`` is how many wires carry
+    ``Value.ERROR`` after a synchronous propagate; it is ``None`` when
+    the Logisim JAR or a JDK is not available.
     """
     p = Path(path).expanduser()
     if not p.exists():
