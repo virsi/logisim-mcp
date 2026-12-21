@@ -62,3 +62,12 @@ def test_parse_inline_xml_string() -> None:
     wire = main_circuit.wires[0]
     assert wire.start == (100, 100)
     assert wire.end == (200, 100)
+
+
+def test_parse_logisim_5_fixtures_preserve_toolbar_and_mappings(fixtures_dir: Path) -> None:
+    for name in ("full_subtractor_5_0.circ", "shift_register_5_0.circ"):
+        project = parse(fixtures_dir / name)
+        assert project.source == "5.0.0"
+        joined = "\n".join(project.extras_raw_xml)
+        assert "Poke Tool" in joined
+        assert "Button2" in joined

@@ -56,3 +56,37 @@ def test_set_main(tmp_circ: Path) -> None:
     set_main_circuit(str(tmp_circ), "helper")
     info = read_circuit_file(str(tmp_circ))
     assert info["main"] == "helper"
+
+
+def test_create_circuit_file_populates_default_mappings_and_toolbar(tmp_circ: Path) -> None:
+    from lxml import etree
+    from logisim_mcp.circ.parser import parse
+
+    create_circuit_file(str(tmp_circ))
+    project = parse(tmp_circ)
+    lib_descs = {lib.id: lib.desc for lib in project.libs}
+
+    extras = {etree.fromstring(raw).tag: etree.fromstring(raw) for raw in project.extras_raw_xml}
+    assert "mappings" in extras
+    assert "toolbar" in extras
+
+    mappings = extras["mappings"]
+    mapping_tools = mappings.findall("tool")
+    assert [(t.get("map"), t.get("name"), lib_descs[t.get("lib")]) for t in mapping_tools] == [
+        ("Button2", "Poke Tool", "#Base"),
+        ("Button3", "Menu Tool", "#Base"),
+        ("Ctrl Button1", "Menu Tool", "#Base"),
+    ]
+
+    toolbar = extras["toolbar"]
+    toolbar_tools = toolbar.findall("tool")
+    names = [t.get("name") for t in toolbar_tools]
+    assert "Poke Tool" in names
+    assert "Edit Tool" in names
+    assert "Wiring Tool" in names
+    assert "Pin" in names
+    assert "AND Gate" in names
+    assert "D Flip-Flop" in names
+    assert "Register" in names
+    for tool in toolbar_tools:
+        assert tool.get("lib") in lib_descs

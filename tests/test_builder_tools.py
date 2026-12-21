@@ -93,3 +93,19 @@ def test_add_wire_direct(fresh: Path) -> None:
     add_wire(str(fresh), "main", (100, 100), (100, 200))  # straight vertical
     project = parse(fresh)
     assert len(project.circuits[0].wires) == 2
+
+
+def test_placement_returns_ports_and_connect_error_lists_valid_ports(fresh: Path) -> None:
+    a = add_pin(str(fresh), "main", "A", is_output=False, x=100, y=100)
+    inv = add_gate(str(fresh), "main", "NOT", x=200, y=100)
+    out = add_pin(str(fresh), "main", "Y", is_output=True, x=300, y=100)
+
+    assert a["ports"] == ["tip"]
+    assert inv["ports"] == ["in0", "out"]
+    assert out["ports"] == ["tip"]
+
+    with pytest.raises(LookupError, match=r"valid ports: \['in0', 'out'\]"):
+        connect(str(fresh), "main", a["id"], "tip", inv["id"], "in")
+
+    with pytest.raises(LookupError, match=r"valid ports: \['tip'\]"):
+        connect(str(fresh), "main", inv["id"], "out", out["id"], "pin")

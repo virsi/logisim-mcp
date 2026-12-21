@@ -122,7 +122,13 @@ def add_pin(
         extra["width"] = str(bit_width)
     component = _attach(project, circuit, spec, loc, extra)
     save(project, p)
-    return {"id": fmt_loc(loc), "loc": loc, "label": label, "is_output": is_output}
+    return {
+        "id": fmt_loc(loc),
+        "loc": loc,
+        "label": label,
+        "is_output": is_output,
+        "ports": [port.label for port in spec.ports],
+    }
 
 
 @mcp.tool()
@@ -158,6 +164,7 @@ def add_gate(
         "loc": loc,
         "gate_type": gate_type.upper(),
         "inputs": inputs,
+        "ports": [port.label for port in spec.ports],
     }
 
 
@@ -185,7 +192,12 @@ def add_component(
     loc = _resolve_loc(project, circuit, spec, x, y)
     component = _attach(project, circuit, spec, loc, attrs or {})
     save(project, p)
-    return {"id": fmt_loc(loc), "loc": loc, "type": type_key}
+    return {
+        "id": fmt_loc(loc),
+        "loc": loc,
+        "type": type_key,
+        "ports": [port.label for port in spec.ports],
+    }
 
 
 @mcp.tool()
@@ -217,9 +229,14 @@ def connect(
 
     ``from_id`` / ``to_id`` are component ids (``"(x,y)"`` strings as
     returned by ``add_gate`` / ``add_component``). ``from_port`` and
-    ``to_port`` are port labels listed in ``library.ComponentSpec.ports``
-    (e.g. ``"in0"``, ``"in1"``, ``"out"``, ``"sum"``, ``"cin"``, ``"D"``,
-    ``"clk"``).
+    ``to_port`` are port labels on each component:
+    - ``InputPin``, ``OutputPin``, ``Tunnel``, ``Constant``: ``"tip"``
+    - Gates (including ``NOT`` and ``BUF``): ``"in0"``, ``"in1"``, …, ``"out"``
+    - ``Clock``: ``"out"``; ``LED``: ``"in"``
+    - ``Multiplexer``/``Demultiplexer``/``Decoder``: ``"d0"``/``"q0"``, ``"sel"``, ``"out"``/``"in"``
+    - ``Adder``: ``"a"``, ``"b"``, ``"cin"``, ``"sum"``, ``"cout"``
+    - Flip-flops: ``"D"``/``"T"``/``"J"``/``"K"``/``"S"``/``"R"``, ``"CLK"``, ``"Q"``, ``"Q_bar"``
+    - ``Register``/``Counter``: ``"D"``, ``"Q"``, ``"clk"``, ``"en"``, …
     """
     p, project = _load(path)
     c = project.require_circuit(circuit)
@@ -259,7 +276,12 @@ def add_tunnel(
     extra = {"label": label, "facing": facing}
     _attach(project, circuit, spec, loc, extra)
     save(project, p)
-    return {"id": fmt_loc(loc), "loc": loc, "label": label}
+    return {
+        "id": fmt_loc(loc),
+        "loc": loc,
+        "label": label,
+        "ports": [port.label for port in spec.ports],
+    }
 
 
 @mcp.tool()
